@@ -1,0 +1,135 @@
+_target_: navsim.agents.scaledrive.scaledrive_agent.ScaleDriveAgent
+
+# Single-modality policy: scorer-free, one trajectory proposal, decoded by a
+# Drive-JEPA-style transformer head (6 encoder layers, 3 decoder layers).
+config:
+  b2d: false
+
+  trajectory_decoder_type: drive_jepa_policy
+  proposal_num: 1
+  num_poses: 8
+  one_token_per_traj: false
+  use_scorer: false
+
+  # These compatibility fields remain available to the other ScaleDrive heads,
+  # but are not used by DriveJEPAPolicyDecoder.
+  shared_refiner: false
+  ref_num: 4
+  scorer_ref_num: 4
+  num_scene_tokens: 16
+  full_history_status: false
+
+  # Keep the original front-history and surround-camera inputs.
+  use_vjepa_surround: true
+  use_surround_scene_features: true
+
+  # Do not build or supervise the time-shifted long trajectory target.
+  long_trajectory_additional_poses: -1
+
+  tf_d_model: 256
+  tf_d_ffn: 1024
+
+  drive_jepa_policy:
+    num_encoder_layers: 6
+    num_decoder_layers: 3
+    num_heads: 8
+    dropout: 0.0
+    pool_size: 2
+    # Front: 4 frames -> 2*16*16=512 tokens -> 128 after pooling.
+    # Each current surround image is repeated to 2 frames by ScaleDrive:
+    # 3 cameras * (1*16*16=256 -> 64) = 192 pooled tokens.
+    # The final key/value sequence is 128+192 visual tokens + 1 status token.
+    surround_frames_per_clip: 2
+    num_keyval: 321
+
+  # Same sensor config as the multi-modal baseline.
+  cam_f0: [0, 1, 2, 3]
+  cam_l0: [3]
+  cam_l1: []
+  cam_l2: []
+  cam_r0: [3]
+  cam_r1: []
+  cam_r2: []
+  cam_b0: [3]
+  lidar_pc: []
+
+  # Preserve the current local V-JEPA setup.
+  image_size: [1148, 672]
+  video_size: [256, 256]
+  image_backbone:
+    input_mode: video_front
+    model_name: timm/vit_small_patch14_reg4_dinov2.lvd142m
+    model_weights: weights/vit_small_patch14_reg4_dinov2.lvd142m/model.safetensors
+    use_lora: true
+    finetune: false
+    lora_rank: 32
+    focus_front_cam: false
+    use_feature_pooling: false
+    compress_fc: false
+
+  wm_backbone:
+    model_name: vit_large_rope
+    checkpoint_path: /path/to/vjepa/latest.pt
+    checkpoint_key: target_encoder
+    crop_size: 256
+    frames_per_clip: 4
+    patch_size: 16
+    tubelet_size: 2
+    uniform_power: true
+    use_sdpa: true
+    use_silu: false
+    wide_silu: true
+    num_features: 256
+    in_chans: 3
+    finetune: false
+
+  # Metric weights are used only by validation-time PDM scoring.
+  noc: 1.0
+  dac: 1.0
+  ddc: 0.0
+  ttc: 5.0
+  ep: 5.0
+  comfort: 2.0
+
+  trajectory_sampling:
+    _target_: nuplan.planning.simulation.trajectory.trajectory_sampling.TrajectorySampling
+    time_horizon: 4
+    interval_length: 0.5
+
+  # Save an additional best-on-validation checkpoint when validation is active.
+  save_best_val_score: true
+
+loss:
+  _target_: navsim.agents.scaledrive.losses.loss.ScaleDriveLoss
+  # Point-wise min-L1 trajectory supervision.
+  trajectory_loss_type: min_l1
+  trajectory_weight: 1.0
+  long_trajectory_weight: 0.0
+  inter_weight: 0.0
+  sub_score_weight: 0.0
+  final_score_weight: 0.0
+  pred_ce_weight: 1.0
+  pred_l1_weight: 0.1
+  pred_area_weight: 2.0
+  prev_weight: 0.0
+  agent_class_weight: 1.0
+  agent_box_weight: 0.1
+  bev_semantic_weight: 1.0
+  div_weight: 0.0
+
+# The deeper policy encoder must be trained from scratch. train_policy.sh
+# defaults auto_resume to false unless AUTO_RESUME=true is explicitly supplied.
+checkpoint_path: ''
+lr_args:
+  name: AdamW
+  base_lr: 4e-4
+  base_batch_size: 128
+scheduler_args:
+  num_epochs: ${trainer.params.max_epochs}
+  dataset_size: 85000
+
+batch_size: ${dataloader.params.batch_size}
+num_gpus: 16
+
+progress_bar: false
+console_log_every_n_steps: 100

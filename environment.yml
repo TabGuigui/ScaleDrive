@@ -1,0 +1,7 @@
+name: scaledrive
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip=23.3.1
+  # Install the CUDA PyTorch wheels and editable packages using README.md.
